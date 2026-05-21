@@ -635,19 +635,9 @@ public class ConversationMessageService extends ServiceImpl<ConversationMessageM
                 for (Content content : item.getResponse()) {
                     memory.append(content.textSegment().text()).append("\n");
                 }
-                if (memory.isEmpty()) {
-                    memory.append("无\n");
-                } else {
-                    memory.append("\n");
-                }
             } else if (RetrieveContentFrom.KNOWLEDGE_BASE.equals(retrieveType)) {
                 for (Content content : item.getResponse()) {
                     knowledge.append(content.textSegment().text()).append("\n");
-                }
-                if (knowledge.isEmpty()) {
-                    knowledge.append("无\n");
-                } else {
-                    knowledge.append("\n");
                 }
             }
         });

@@ -55,115 +55,125 @@ public class LongTermMemoryService {
 
     @Async
     public void asyncAdd(Long convId, String modelPlatform, String modelName, String userMessage, String assistantMessage) {
-        log.info("将信息转为记忆，convId: {}", convId);
-        String inputMessage = toInputMessage(userMessage, assistantMessage);
-        log.info("inputMessage: {}", inputMessage);
-        AbstractLLMService llmService = LLMContext.getServiceOrDefault(modelPlatform, modelName);
-        SseAskParams sseAskParams = new SseAskParams();
-        sseAskParams.setUuid(UuidUtil.createShort());
-        sseAskParams.setHttpRequestParams(
-                ChatModelRequestParams.builder()
-                        .systemMessage(LongTermMemoryPrompt.FACT_RETRIEVAL_PROMPT)
-                        .userMessage(inputMessage)
-                        .responseFormat(RESPONSE_FORMAT_TYPE_JSON_OBJECT)
+        try {
+            log.info("将信息转为记忆，convId: {}", convId);
+            String inputMessage = toInputMessage(userMessage, assistantMessage);
+            log.info("inputMessage: {}", inputMessage);
+            AbstractLLMService llmService = LLMContext.getServiceOrDefault(modelPlatform, modelName);
+
+            if (!llmService.isEnabled()) {
+                log.warn("LLM 服务不可用，跳过记忆处理: platform={}, model={}", modelPlatform, modelName);
+                return;
+            }
+            SseAskParams sseAskParams = new SseAskParams();
+            sseAskParams.setUuid(UuidUtil.createShort());
+            sseAskParams.setHttpRequestParams(
+                    ChatModelRequestParams.builder()
+                            .systemMessage(LongTermMemoryPrompt.FACT_RETRIEVAL_PROMPT)
+                            .userMessage(inputMessage)
+                            .responseFormat(RESPONSE_FORMAT_TYPE_JSON_OBJECT)
+                            .build()
+            );
+            sseAskParams.setModelName(modelName);
+            sseAskParams.setUser(ThreadContext.getCurrentUser());
+            log.info("request:{}", sseAskParams);
+
+            ChatResponse response = llmService.chat(sseAskParams);
+            log.info("Fact extraction response: {}", response.aiMessage().text());
+            String factResponse = AdiStringUtil.removeCodeBlock(response.aiMessage().text());
+            if (StringUtils.isBlank(factResponse)) {
+                log.warn("无法针对本次内容整理出事实性信息");
+                return;
+            }
+            //虽然指定了返回的数据结构，有些模型可能还是会返回无法解析的内容，所以这里需要做下容错处理，先兼容直接返回数组的情况
+            List<String> facts;
+            if (factResponse.trim().startsWith("[")) {
+                facts = JsonUtil.toList(factResponse, String.class);
+            } else {
+                ExtractedFact extractedFact = JsonUtil.fromJson(factResponse, ExtractedFact.class);
+                if (null == extractedFact || CollectionUtils.isEmpty(extractedFact.getFacts())) {
+                    log.warn("内容无法解析为ExtractedFact对象，原始内容：{}", factResponse);
+                    return;
+                }
+                facts = new ArrayList<>(extractedFact.getFacts());
+            }
+            if (null == facts) {
+                log.warn("内容无法解析为事实性信息，原始内容：{}", factResponse);
+                return;
+            }
+
+            //Retrieve old memory
+            for (String fact : facts) {
+                if (StringUtils.isBlank(fact)) {
+                    continue;
+                }
+                Embedding embedding = embeddingModel.embed(fact).content();
+                EmbeddingSearchRequest searchRequest = EmbeddingSearchRequest.builder()
+                        .queryEmbedding(embedding)
+                        .maxResults(5)
+                        .minScore(0.7)
+                        .filter(new IsEqualTo(CONVERSATION_ID, convId))
+                        .build();
+                Map<String, EmbeddingMatch<TextSegment>> oldMemoryEmbeddingToContent = new HashMap<>();
+                EmbeddingSearchResult<TextSegment> searchResult = convMemoryEmbeddingStore.search(searchRequest);
+                searchResult.matches().forEach(item -> oldMemoryEmbeddingToContent.put(item.embeddingId(), item));
+
+                // mapping UUIDs with integers for handling UUID hallucinations
+                Map<Integer, String> tmpIdToEmbeddingId = new HashMap<>();
+                List<Map<String, String>> retrievedOldMemory = new ArrayList<>();
+                int i = 0;
+                for (Map.Entry<String, EmbeddingMatch<TextSegment>> entry : oldMemoryEmbeddingToContent.entrySet()) {
+                    retrievedOldMemory.add(Map.of("id", String.valueOf(i), "text", entry.getValue().embedded().text()));
+                    tmpIdToEmbeddingId.put(i, entry.getKey());
+                    i++;
+                }
+
+                // Analyze there is any update/delete/add events required in the memory
+                String analyzePrompt = getUpdateMemoryMessages(retrievedOldMemory, facts);
+                String resp = llmService.chat(SseAskParams.builder()
+                        .uuid(UuidUtil.createShort())
+                        .httpRequestParams(
+                                ChatModelRequestParams.builder()
+                                        .userMessage(analyzePrompt)
+                                        .responseFormat(RESPONSE_FORMAT_TYPE_JSON_OBJECT)
+                                        .build()
+                        )
+                        .modelName(modelName)
+                        .user(ThreadContext.getCurrentUser())
                         .build()
-        );
-        sseAskParams.setModelName(modelName);
-        sseAskParams.setUser(ThreadContext.getCurrentUser());
-        log.info("request:{}", sseAskParams);
-        ChatResponse response = llmService.chat(sseAskParams);
-        log.info("Fact extraction response: {}", response.aiMessage().text());
-        String factResponse = AdiStringUtil.removeCodeBlock(response.aiMessage().text());
-        if (StringUtils.isBlank(factResponse)) {
-            log.warn("无法针对本次内容整理出事实性信息");
-            return;
-        }
-        //虽然指定了返回的数据结构，有些模型可能还是会返回无法解析的内容，所以这里需要做下容错处理，先兼容直接返回数组的情况
-        List<String> facts;
-        if (factResponse.trim().startsWith("[")) {
-            facts = JsonUtil.toList(factResponse, String.class);
-        } else {
-            ExtractedFact extractedFact = JsonUtil.fromJson(factResponse, ExtractedFact.class);
-            if (null == extractedFact || CollectionUtils.isEmpty(extractedFact.getFacts())) {
-                log.warn("内容无法解析为ExtractedFact对象，原始内容：{}", factResponse);
-                return;
-            }
-            facts = new ArrayList<>(extractedFact.getFacts());
-        }
-        if (null == facts) {
-            log.warn("内容无法解析为事实性信息，原始内容：{}", factResponse);
-            return;
-        }
+                ).aiMessage().text();
+                log.info("Memory analysis response: {}", resp);
+                String analyzedMsg = AdiStringUtil.removeCodeBlock(resp);
+                ActionMemories actionMemories = JsonUtil.fromJson(analyzedMsg, ActionMemories.class);
+                if (null == actionMemories || null == actionMemories.getMemory() || actionMemories.getMemory().isEmpty()) {
+                    return;
+                }
+                for (ActionMemories.ActionMemory actionMemory : actionMemories.getMemory()) {
+                    if ("NONE".equalsIgnoreCase(actionMemory.getEvent())) {
+                        log.info(" No changes required for memory id: {}", actionMemory.getId());
+                    } else if (AdiConstant.MemoryEvent.DELETE.equalsIgnoreCase(actionMemory.getEvent())) {
+                        String embeddingId = tmpIdToEmbeddingId.get(Integer.parseInt(actionMemory.getId()));
+                        convMemoryEmbeddingStore.remove(embeddingId);
+                    } else if (AdiConstant.MemoryEvent.UPDATE.equalsIgnoreCase(actionMemory.getEvent())) {
 
-        //Retrieve old memory
-        for (String fact : facts) {
-            if (StringUtils.isBlank(fact)) {
-                continue;
-            }
-            Embedding embedding = embeddingModel.embed(fact).content();
-            EmbeddingSearchRequest searchRequest = EmbeddingSearchRequest.builder()
-                    .queryEmbedding(embedding)
-                    .maxResults(5)
-                    .minScore(0.7)
-                    .filter(new IsEqualTo(CONVERSATION_ID, convId))
-                    .build();
-            Map<String, EmbeddingMatch<TextSegment>> oldMemoryEmbeddingToContent = new HashMap<>();
-            EmbeddingSearchResult<TextSegment> searchResult = convMemoryEmbeddingStore.search(searchRequest);
-            searchResult.matches().forEach(item -> oldMemoryEmbeddingToContent.put(item.embeddingId(), item));
+                        // Remove by embedding id and re-add with new content
+                        String oldEmbeddingId = tmpIdToEmbeddingId.get(Integer.parseInt(actionMemory.getId()));
+                        convMemoryEmbeddingStore.remove(oldEmbeddingId);
 
-            // mapping UUIDs with integers for handling UUID hallucinations
-            Map<Integer, String> tmpIdToEmbeddingId = new HashMap<>();
-            List<Map<String, String>> retrievedOldMemory = new ArrayList<>();
-            int i = 0;
-            for (Map.Entry<String, EmbeddingMatch<TextSegment>> entry : oldMemoryEmbeddingToContent.entrySet()) {
-                retrievedOldMemory.add(Map.of("id", String.valueOf(i), "text", entry.getValue().embedded().text()));
-                tmpIdToEmbeddingId.put(i, entry.getKey());
-                i++;
-            }
+                        EmbeddingMatch<TextSegment> match = oldMemoryEmbeddingToContent.get(oldEmbeddingId);
+                        Metadata metadata = new Metadata(Map.of(CONVERSATION_ID, convId));
+                        TextSegment newSegment = TextSegment.from(actionMemory.getText(), metadata);
+                        convMemoryEmbeddingStore.addAll(List.of(oldEmbeddingId), List.of(match.embedding()), List.of(newSegment));
 
-            // Analyze there is any update/delete/add events required in the memory
-            String analyzePrompt = getUpdateMemoryMessages(retrievedOldMemory, facts);
-            String resp = llmService.chat(SseAskParams.builder()
-                    .uuid(UuidUtil.createShort())
-                    .httpRequestParams(
-                            ChatModelRequestParams.builder()
-                                    .userMessage(analyzePrompt)
-                                    .responseFormat(RESPONSE_FORMAT_TYPE_JSON_OBJECT)
-                                    .build()
-                    )
-                    .modelName(modelName)
-                    .user(ThreadContext.getCurrentUser())
-                    .build()
-            ).aiMessage().text();
-            log.info("Memory analysis response: {}", resp);
-            String analyzedMsg = AdiStringUtil.removeCodeBlock(resp);
-            ActionMemories actionMemories = JsonUtil.fromJson(analyzedMsg, ActionMemories.class);
-            if (null == actionMemories || null == actionMemories.getMemory() || actionMemories.getMemory().isEmpty()) {
-                return;
-            }
-            for (ActionMemories.ActionMemory actionMemory : actionMemories.getMemory()) {
-                if ("NONE".equalsIgnoreCase(actionMemory.getEvent())) {
-                    log.info(" No changes required for memory id: {}", actionMemory.getId());
-                } else if (AdiConstant.MemoryEvent.DELETE.equalsIgnoreCase(actionMemory.getEvent())) {
-                    String embeddingId = tmpIdToEmbeddingId.get(Integer.parseInt(actionMemory.getId()));
-                    convMemoryEmbeddingStore.remove(embeddingId);
-                } else if (AdiConstant.MemoryEvent.UPDATE.equalsIgnoreCase(actionMemory.getEvent())) {
-
-                    // Remove by embedding id and re-add with new content
-                    String oldEmbeddingId = tmpIdToEmbeddingId.get(Integer.parseInt(actionMemory.getId()));
-                    convMemoryEmbeddingStore.remove(oldEmbeddingId);
-
-                    EmbeddingMatch<TextSegment> match = oldMemoryEmbeddingToContent.get(oldEmbeddingId);
-                    Metadata metadata = new Metadata(Map.of(CONVERSATION_ID, convId));
-                    TextSegment newSegment = TextSegment.from(actionMemory.getText(), metadata);
-                    convMemoryEmbeddingStore.addAll(List.of(oldEmbeddingId), List.of(match.embedding()), List.of(newSegment));
-
-                } else if (AdiConstant.MemoryEvent.ADD.equalsIgnoreCase(actionMemory.getEvent())) {
-                    Metadata metadata = new Metadata(Map.of(CONVERSATION_ID, convId));
-                    Document document = new DefaultDocument(actionMemory.getText(), metadata);
-                    EmbeddingRagContext.get(AdiConstant.RetrieveContentFrom.CONV_MEMORY).ingest(document, 20, null, null);
+                    } else if (AdiConstant.MemoryEvent.ADD.equalsIgnoreCase(actionMemory.getEvent())) {
+                        Metadata metadata = new Metadata(Map.of(CONVERSATION_ID, convId));
+                        Document document = new DefaultDocument(actionMemory.getText(), metadata);
+                        EmbeddingRagContext.get(AdiConstant.RetrieveContentFrom.CONV_MEMORY).ingest(document, 20, null, null);
+                    }
                 }
             }
+        } catch (Exception e) {
+            log.error("长期记忆处理失败，convId: {}, modelPlatform: {}, modelName: {}", convId, modelPlatform, modelName, e);
         }
     }
 
@@ -184,32 +194,32 @@ public class LongTermMemoryService {
         if (retrievedOldMemory.isEmpty()) {
             currentMemoryPart = """
                     Current memory is empty.
-
+                    
                     """;
         } else {
             currentMemoryPart = """
                     Below is the current content of my memory which I have collected till now. You have to update it in the following format only:
-
+                    
                     ```
                     %s
                     ```
-
+                    
                     """.formatted(JsonUtil.toJson(retrievedOldMemory));
         }
 
         return """
                 %s
-
+                
                 %s
-
+                
                 The new retrieved facts are mentioned in the triple backticks. You have to analyze the new retrieved facts and determine whether these facts should be added, updated, or deleted in the memory.
-
+                
                 ```
                 %s
                 ```
-
+                
                 You must return your response in the following JSON structure only:
-
+                
                 {
                     "memory" : [
                         {
@@ -221,7 +231,7 @@ public class LongTermMemoryService {
                         ...
                     ]
                 }
-
+                
                 Follow the instruction mentioned below:
                 - Do not return anything from the custom few shot prompts provided above.
                 - If the current memory is empty, then you have to add the new retrieved facts to the memory.
@@ -229,7 +239,7 @@ public class LongTermMemoryService {
                 - If there is an addition, generate a new key and add the new memory corresponding to it.
                 - If there is a deletion, the memory key-value pair should be removed from the memory.
                 - If there is an update, the ID key should remain the same and only the value needs to be updated.
-
+                
                 Do not return anything except the JSON format.
                 """.formatted(LongTermMemoryPrompt.UPDATE_MEMORY_PROMPT, currentMemoryPart, JsonUtil.toJson(newFacts));
     }

@@ -26,6 +26,11 @@ public class GoogleSearchEngineService extends AbstractSearchEngineService<Googl
     }
 
     @Override
+    protected boolean isConfigValid() {
+        return StringUtils.isNoneBlank(setting.getKey(), setting.getCx());
+    }
+
+    @Override
     protected void initSearchEngine() {
         AdiGoogleCustomWebSearchEngine.AdiGoogleCustomWebSearchEngineBuilder builder = AdiGoogleCustomWebSearchEngine.builder()
                 .apiKey(setting.getKey())

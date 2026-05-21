@@ -54,7 +54,7 @@ public class AdiConstant {
 
     public static final String OPENAI_MESSAGE_DONE_FLAG = "[DONE]";
 
-    public static final String DEFAULT_MODEL = "gpt-3.5-turbo";
+    public static final String DEFAULT_MODEL = "llama3.2:3b-instruct-q2_K";
 
     public static final String CREATE_IMAGE_RESP_FORMATS_B64JSON = "b64_json";
 
@@ -404,9 +404,10 @@ public class AdiConstant {
 
     public static class EmbeddingModel {
         public static String ALL_MINILM_L6 = "local:all-minilm-l6-v2";
-        public static String BGE_SMALL_ZH_V15 = "local:bge-small-zh-v1.5";
+        public static String BGE_SMALL_ZH_V15 = "ollama:quentinz/bge-small-zh-v1.5:latest";
         public static int BGE_SMALL_ZH_V15_DIMENSION = 512;
-        public static List<String> LOCAL_MODELS = List.of(ALL_MINILM_L6, BGE_SMALL_ZH_V15);
+        public static List<String> LOCAL_MODELS = List.of(ALL_MINILM_L6);
+        public static List<String> OLLAMA_MODELS = List.of(BGE_SMALL_ZH_V15);
     }
 
     public static class McpConstant {

@@ -16,6 +16,7 @@ import com.moyz.adi.common.base.UUIDTypeHandler;
 import com.moyz.adi.common.cosntant.AdiConstant;
 import com.moyz.adi.common.dto.SearchEngineResp;
 import com.moyz.adi.common.entity.AiModel;
+import com.moyz.adi.common.languagemodel.OllamaEmbeddingModelService;
 import com.moyz.adi.common.service.ModelPlatformService;
 import com.moyz.adi.common.languagemodel.DashScopeEmbeddingModelService;
 import com.moyz.adi.common.languagemodel.OpenAiEmbeddingModelService;
@@ -152,6 +153,8 @@ public class BeanConfig {
             return new DashScopeEmbeddingModelService(aiModel, modelPlatformService.getByName(aiModel.getPlatform())).buildModel();
         } else if (aiModel.getPlatform().equals(AdiConstant.ModelPlatform.OPENAI)) {
             return new OpenAiEmbeddingModelService(aiModel, modelPlatformService.getByName(aiModel.getPlatform())).buildModel();
+        } else if (aiModel.getPlatform().equals(AdiConstant.ModelPlatform.OLLAMA)) {
+            return new OllamaEmbeddingModelService(aiModel, modelPlatformService.getByName(aiModel.getPlatform())).buildModel();
         } else {
             throw new RuntimeException("Unsupported embedding model: " + adiProperties.getEmbeddingModel());
         }

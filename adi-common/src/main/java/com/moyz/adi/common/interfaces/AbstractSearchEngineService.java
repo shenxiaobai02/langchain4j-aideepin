@@ -24,7 +24,13 @@ public abstract class AbstractSearchEngineService<T> {
         String st = LocalCache.CONFIGS.get(settingName);
         setting = JsonUtil.fromJson(st, clazz);
         this.proxyAddress = proxyAddress;
-        initSearchEngine();
+        if (isConfigValid()) {
+            initSearchEngine();
+        }
+    }
+
+    protected boolean isConfigValid() {
+        return true;
     }
 
     protected abstract void initSearchEngine();

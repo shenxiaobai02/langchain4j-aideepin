@@ -23,6 +23,12 @@ public class AdiPropertiesUtil {
             suffix = "bge_" + dimension;
             EMBEDDING_TABLE_SUFFIX = suffix;
         }
+        //本地向量模型
+        else if (AdiConstant.EmbeddingModel.ALL_MINILM_L6.equals(adiProperties.getEmbeddingModel())) {
+            dimension = 384;
+            suffix = "minilm_" + dimension;
+            EMBEDDING_TABLE_SUFFIX = suffix;
+        }
         //非本地向量模型
         else if (!AdiConstant.EmbeddingModel.LOCAL_MODELS.contains(adiProperties.getEmbeddingModel())) {
             AiModel aiModel = getEmbeddingModelByProperty(adiProperties);
