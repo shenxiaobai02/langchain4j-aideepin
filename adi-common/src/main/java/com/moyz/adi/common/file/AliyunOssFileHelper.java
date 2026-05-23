@@ -30,12 +30,20 @@ public class AliyunOssFileHelper {
     @Getter
     private AliOssConfig configObj = null;
     private String configStr = "";
+    private boolean warned = false;
 
     public void init() {
         String aliStorageConfigKey = AdiConstant.SysConfigKey.STORAGE_LOCATION_ALI_OSS;
         String newConfigStr = LocalCache.CONFIGS.get(aliStorageConfigKey);
         if (StringUtils.isBlank(newConfigStr)) {
-            throw new BaseException(ErrorEnum.C_ALI_OSS_CONFIG_ERROR, "阿里云OSS配置异常：数据表adi_sys_config中找不到对应的配置行" + aliStorageConfigKey);
+            if (!warned) {
+                log.warn("阿里云OSS配置信息没有填写完整，不初始化OSSClient");
+                warned = true;
+            }
+            if (STORAGE_LOCATION_VALUE_ALI_OSS == Integer.parseInt(LocalCache.CONFIGS.get(AdiConstant.SysConfigKey.STORAGE_LOCATION))) {
+                log.error("^^^ 阿里云OSS不可用，需将存储位置切换回本地存储 ^^^");
+            }
+            return;
         }
         //配置没有变化，无需重新加载
         if (configStr.equals(newConfigStr)) {
@@ -50,15 +58,21 @@ public class AliyunOssFileHelper {
             client.shutdown();
         }
         if (StringUtils.isAnyBlank(newConfigObj.getEndpoint(), newConfigObj.getAccessKeyId(), newConfigObj.getAccessKeySecret(), newConfigObj.getBucketName())) {
-            log.warn("阿里云OSS配置信息没有填写完整，不初始化OSSClient");
+            if (!warned) {
+                log.warn("阿里云OSS配置信息没有填写完整，不初始化OSSClient");
+                warned = true;
+            }
             if (STORAGE_LOCATION_VALUE_ALI_OSS == Integer.parseInt(LocalCache.CONFIGS.get(AdiConstant.SysConfigKey.STORAGE_LOCATION))) {
                 log.error("^^^ 阿里云OSS不可用，需将存储位置切换回本地存储 ^^^");
             }
             return;
         }
+        // 配置成功，重置警告标志
+        warned = false;
         configStr = newConfigStr;
         configObj = newConfigObj;
         client = new OSSClientBuilder().build(configObj.getEndpoint(), configObj.getAccessKeyId(), configObj.getAccessKeySecret());
+        log.info("阿里云OSS客户端初始化成功");
     }
 
     public void reload() {

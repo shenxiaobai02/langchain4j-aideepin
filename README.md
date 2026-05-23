@@ -1,6 +1,6 @@
 ## Getting Started
 
-**LangChain4j-AIDeepin（得应AI） 是基于AI的工作效率提升工具。**
+**LangChain4j-AIDeepin（小白AI） 是基于AI的工作效率提升工具。**
 
 *可用于辅助企业/团队进行技术研发、产品设计、人事/财务/IT信息咨询、系统/商品咨询、客服话术支撑等工作*
 

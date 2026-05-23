@@ -223,17 +223,21 @@ public class SSEEmitterHelper {
     }
 
     public static void sendThinking(SseEmitter sseEmitter, String content) {
+        if (Boolean.TRUE.equals(COMPLETED_SSE.getIfPresent(sseEmitter))) {
+            log.debug("sseEmitter already completed,ignore thinking");
+            return;
+        }
         try {
             sseEmitter.send(SseEmitter.event().name(AdiConstant.SSEEventName.THINKING).data(content));
         } catch (IOException e) {
             log.error("stream onNext error", e);
-            throw new RuntimeException(e);
+            COMPLETED_SSE.put(sseEmitter, Boolean.TRUE);
         }
     }
 
     public static void parseAndSendPartialMsg(SseEmitter sseEmitter, String name, String content) {
         if (Boolean.TRUE.equals(COMPLETED_SSE.getIfPresent(sseEmitter))) {
-            log.warn("sseEmitter already completed,name:{}", name);
+            log.debug("sseEmitter already completed,name:{}", name);
             return;
         }
         String[] lines = content.split("[\\r\\n]", -1);
@@ -252,7 +256,7 @@ public class SSEEmitterHelper {
 
     public static void sendPartial(SseEmitter sseEmitter, String name, String msg) {
         if (Boolean.TRUE.equals(COMPLETED_SSE.getIfPresent(sseEmitter))) {
-            log.warn("sseEmitter already completed,name:{}", name);
+            log.debug("sseEmitter already completed,name:{}", name);
             return;
         }
         try {
@@ -263,6 +267,7 @@ public class SSEEmitterHelper {
             }
         } catch (IOException ioException) {
             log.error("stream onNext error", ioException);
+            COMPLETED_SSE.put(sseEmitter, Boolean.TRUE);
         }
     }
 
@@ -303,7 +308,7 @@ public class SSEEmitterHelper {
 
     }
 
-    public void deleteCache(String cache){
+    public void deleteCache(String cache) {
         stringRedisTemplate.delete(cache);
     }
 }

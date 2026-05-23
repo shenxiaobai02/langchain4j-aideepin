@@ -1,5 +1,6 @@
 package com.moyz.adi.common.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -20,6 +21,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.BeanUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -62,6 +64,8 @@ public class ConversationService extends ServiceImpl<ConversationMapper, Convers
 
     @Resource
     private AiModelService aiModelService;
+    @Autowired
+    private ConversationMapper conversationMapper;
 
     public Page<ConvDto> search(ConvSearchReq convSearchReq, int currentPage, int pageSize) {
         Page<Conversation> page = this.lambdaQuery()
@@ -191,9 +195,19 @@ public class ConversationService extends ServiceImpl<ConversationMapper, Convers
     }
 
     public ConvDto add(ConvAddReq convAddReq) {
+        String title = convAddReq.getTitle();
+        Long count = conversationMapper.selectCount(
+                new LambdaQueryWrapper<Conversation>()
+                        .eq(Conversation::getUserId, ThreadContext.getCurrentUserId())
+                        .likeRight(Conversation::getTitle, title)
+                        .eq(Conversation::getIsDeleted, false)
+        );
+        if (count > 0) {
+            title = title + "(" + count + ")";
+        }
         Conversation conversation = this.lambdaQuery()
                 .eq(Conversation::getUserId, ThreadContext.getCurrentUserId())
-                .eq(Conversation::getTitle, convAddReq.getTitle())
+                .eq(Conversation::getTitle, title)
                 .eq(Conversation::getIsDeleted, false)
                 .one();
         if (null != conversation) {
